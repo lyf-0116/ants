@@ -61,6 +61,28 @@ func (ws *workerStack) detach() worker {
 	return w
 }
 
+// prune removes up to count oldest workers from the stack and returns them.
+// The remaining items keep the ascending order of lastUsedTime.
+func (ws *workerStack) prune(count int) []worker {
+	n := ws.len()
+	if n == 0 || count <= 0 {
+		return nil
+	}
+	if count > n {
+		count = n
+	}
+
+	pruned := make([]worker, count)
+	copy(pruned, ws.items[:count])
+	m := copy(ws.items, ws.items[count:])
+	for i := m; i < n; i++ {
+		ws.items[i] = nil // avoid memory leaks
+	}
+	ws.items = ws.items[:m]
+
+	return pruned
+}
+
 func (ws *workerStack) refresh(duration time.Duration) []worker {
 	n := ws.len()
 	if n == 0 {

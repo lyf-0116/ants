@@ -70,6 +70,60 @@ func TestLoopQueue(t *testing.T) {
 	require.EqualValuesf(t, 6, q.len(), "Len error: %d", q.len())
 }
 
+func TestLoopQueuePrune(t *testing.T) {
+	size := 10
+	q := newWorkerLoopQueue(size)
+
+	lastUsed := make([]int64, 0, size)
+	for i := 0; i < size; i++ {
+		ts := time.Now().UnixNano()
+		lastUsed = append(lastUsed, ts)
+		err := q.insert(&goWorker{lastUsed: ts})
+		if err != nil {
+			t.Fatal("Enqueue error")
+		}
+	}
+	require.EqualValues(t, size, q.len(), "Len error")
+
+	// Rotate the queue so that head doesn't sit at index 0.
+	for i := 0; i < 4; i++ {
+		w := q.detach()
+		require.NotNil(t, w, "Dequeue error")
+	}
+	for i := 0; i < 4; i++ {
+		ts := time.Now().UnixNano()
+		lastUsed = append(lastUsed, ts)
+		err := q.insert(&goWorker{lastUsed: ts})
+		if err != nil {
+			t.Fatal("Enqueue error")
+		}
+	}
+	lastUsed = lastUsed[4:]
+	require.EqualValues(t, size, q.len(), "Len error")
+
+	// Prune nothing.
+	require.Nil(t, q.prune(0), "Prune error")
+	require.EqualValues(t, size, q.len(), "Len error")
+
+	// Prune the 6 oldest workers.
+	pruned := q.prune(6)
+	require.Len(t, pruned, 6, "Prune error")
+	for i, w := range pruned {
+		require.Equal(t, lastUsed[i], w.lastUsedTime(), "Prune should remove the oldest workers first")
+	}
+	require.EqualValues(t, 4, q.len(), "Len error")
+
+	// The remaining items must keep the ascending order of lastUsedTime.
+	prev := q.detach()
+	for q.len() > 0 {
+		w := q.detach()
+		require.LessOrEqual(t, prev.lastUsedTime(), w.lastUsedTime(), "Order error")
+		prev = w
+	}
+	require.True(t, q.isEmpty(), "IsEmpty error")
+	require.Nil(t, q.prune(1), "Prune error")
+}
+
 func TestRotatedQueueSearch(t *testing.T) {
 	size := 10
 	q := newWorkerLoopQueue(size)

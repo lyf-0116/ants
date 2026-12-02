@@ -68,6 +68,45 @@ func TestWorkerStack(t *testing.T) {
 	require.EqualValues(t, 6, q.len(), "Len error")
 }
 
+func TestWorkerStackPrune(t *testing.T) {
+	q := newWorkerStack(0)
+
+	lastUsed := make([]int64, 0, 12)
+	for i := 0; i < 12; i++ {
+		ts := time.Now().UnixNano()
+		lastUsed = append(lastUsed, ts)
+		err := q.insert(&goWorker{lastUsed: ts})
+		if err != nil {
+			t.Fatal("Enqueue error")
+		}
+	}
+	require.EqualValues(t, 12, q.len(), "Len error")
+
+	// Prune nothing.
+	require.Nil(t, q.prune(0), "Prune error")
+	require.EqualValues(t, 12, q.len(), "Len error")
+
+	// Prune the 5 oldest workers.
+	pruned := q.prune(5)
+	require.Len(t, pruned, 5, "Prune error")
+	for i, w := range pruned {
+		require.Equal(t, lastUsed[i], w.lastUsedTime(), "Prune should remove the oldest workers first")
+	}
+	require.EqualValues(t, 7, q.len(), "Len error")
+
+	// The remaining items must keep the ascending order of lastUsedTime.
+	for i := 1; i < q.len(); i++ {
+		require.LessOrEqual(t, q.items[i-1].lastUsedTime(), q.items[i].lastUsedTime(), "Order error")
+	}
+
+	// Prune more than the queue holds.
+	pruned = q.prune(10)
+	require.Len(t, pruned, 7, "Prune error")
+	require.EqualValues(t, 0, q.len(), "Len error")
+	require.True(t, q.isEmpty(), "IsEmpty error")
+	require.Nil(t, q.prune(1), "Prune error")
+}
+
 // It seems that something wrong with time.Now() on Windows, not sure whether it is a bug on Windows,
 // so exclude this test from Windows platform temporarily.
 func TestSearch(t *testing.T) {

@@ -91,6 +91,24 @@ func (wq *loopQueue) detach() worker {
 	return w
 }
 
+// prune removes up to count oldest workers from the queue and returns them.
+// The remaining items keep the ascending order of lastUsedTime.
+func (wq *loopQueue) prune(count int) []worker {
+	if wq.isEmpty() || count <= 0 {
+		return nil
+	}
+	if n := wq.len(); count > n {
+		count = n
+	}
+
+	pruned := make([]worker, 0, count)
+	for i := 0; i < count; i++ {
+		pruned = append(pruned, wq.detach())
+	}
+
+	return pruned
+}
+
 func (wq *loopQueue) refresh(duration time.Duration) []worker {
 	expiryTime := time.Now().Add(-duration).UnixNano()
 	index := wq.binarySearch(expiryTime)

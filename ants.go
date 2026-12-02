@@ -372,6 +372,29 @@ func (p *poolCommon) Tune(size int) {
 			return
 		}
 		p.cond.Broadcast()
+		return
+	}
+
+	// The capacity is shrunk, retire the redundant idle workers.
+	p.lock.Lock()
+	excess := p.Running() - size
+	var pruned []worker
+	if excess > 0 {
+		pruned = p.workers.prune(excess)
+	}
+	p.lock.Unlock()
+
+	// Finish the pruned workers outside the lock, as finishing
+	// a worker may block until its goroutine picks up the signal.
+	for i := range pruned {
+		pruned[i].finish()
+		pruned[i] = nil
+	}
+
+	// Wake up the invokers stuck in retrieveWorker(): the running count
+	// is about to drop below the new capacity, so they may spawn new workers.
+	if len(pruned) > 0 {
+		p.cond.Broadcast()
 	}
 }
 
@@ -549,7 +572,7 @@ retry:
 
 // revertWorker puts a worker back into free pool, recycling the goroutines.
 func (p *poolCommon) revertWorker(worker worker) bool {
-	if capacity := p.Cap(); (capacity > 0 && p.Running() > capacity) || p.IsClosed() {
+	if p.IsClosed() {
 		p.cond.Broadcast()
 		return false
 	}
@@ -561,6 +584,13 @@ func (p *poolCommon) revertWorker(worker worker) bool {
 	// Issue: https://github.com/panjf2000/ants/issues/113
 	if p.IsClosed() {
 		p.lock.Unlock()
+		return false
+	}
+	// If the idle worker queue has reached the capacity (e.g. the pool
+	// has been tuned down), retire this worker instead of queueing it.
+	if capacity := p.Cap(); capacity > 0 && p.workers.len() >= capacity {
+		p.lock.Unlock()
+		p.cond.Broadcast()
 		return false
 	}
 	if err := p.workers.insert(worker); err != nil {

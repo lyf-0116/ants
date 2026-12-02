@@ -44,6 +44,7 @@ type workerQueue interface {
 	isEmpty() bool
 	insert(worker) error
 	detach() worker
+	prune(count int) []worker // remove up to count oldest idle workers and return them
 	refresh(duration time.Duration) []worker // clean up the stale workers and return them
 	reset()
 }

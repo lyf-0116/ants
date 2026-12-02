@@ -1305,6 +1305,67 @@ func TestPoolTuneScaleUp(t *testing.T) {
 	pfg.Release()
 }
 
+func TestPoolTuneScaleDown(t *testing.T) {
+	c := make(chan struct{})
+	// Test Pool
+	p, _ := ants.NewPool(8)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		_ = p.Submit(func() {
+			wg.Done()
+		})
+	}
+	wg.Wait()
+	n := p.Running()
+	require.EqualValuesf(t, 8, n, "expect 8 workers running, but got %d", n)
+	// test pool tune scale down: the redundant idle workers should be retired
+	p.Tune(2)
+	require.Eventuallyf(t, func() bool {
+		return p.Running() == 2
+	}, 2*time.Second, 10*time.Millisecond, "expect 2 workers running, but got %d", p.Running())
+	require.EqualValuesf(t, 0, p.Free(), "expect 0 free workers, but got %d", p.Free())
+	// the pool should still serve tasks with at most 2 workers after scaling down
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = p.Submit(func() {
+				<-c
+			})
+		}()
+	}
+	require.Eventuallyf(t, func() bool {
+		return p.Running() == 2 && p.Waiting() == 6
+	}, 2*time.Second, 10*time.Millisecond, "expect 2 workers running and 6 tasks waiting, but got %d running and %d waiting",
+		p.Running(), p.Waiting())
+	for i := 0; i < 8; i++ {
+		c <- struct{}{}
+	}
+	wg.Wait()
+	p.Release()
+
+	// Test PoolWithFunc
+	pf, _ := ants.NewPoolWithFunc(8, func(_ any) {
+		<-c
+	})
+	for i := 0; i < 8; i++ {
+		_ = pf.Invoke(1)
+	}
+	n = pf.Running()
+	require.EqualValuesf(t, 8, n, "expect 8 workers running, but got %d", n)
+	for i := 0; i < 8; i++ {
+		c <- struct{}{}
+	}
+	// test pool tune scale down: the redundant idle workers should be retired
+	pf.Tune(2)
+	require.Eventuallyf(t, func() bool {
+		return pf.Running() == 2
+	}, 2*time.Second, 10*time.Millisecond, "expect 2 workers running, but got %d", pf.Running())
+	require.EqualValuesf(t, 0, pf.Free(), "expect 0 free workers, but got %d", pf.Free())
+	pf.Release()
+}
+
 func TestReleaseTimeout(t *testing.T) {
 	p, err := ants.NewPool(10)
 	require.NoError(t, err)
